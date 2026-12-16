@@ -16,14 +16,15 @@
 # Then switch `policy: advisory` to blocking.
 version: 1
 environment:
-  # TODO: "buildkit" does not resolve; replace it with the package that provides buildkitd and buildctl.
-  packages: [bash, git, jq, buildkit, runc, cosign]
+  # dockerd runs as the docker service (.chainguard/ci/services/docker/), the pattern the
+  # Chainguard Checks docs use for container builds; it also puts the docker CLI on the PATH.
+  packages: [bash, git, cosign]
 
 checks:
   build-image:
     description: >-
-      Build the image with BuildKit (SBOM and minimal provenance, as in GitHub Actions) and push
-      it to ghcr.io. The pushed reference (tag@digest) is handed to sign-image and verify-image.
+      Build the image with docker against the docker service and push it to ghcr.io. The pushed
+      reference (tag@digest) is handed to sign-image and verify-image.
     shell: bash
     vars:
       IMAGE: ghcr.io/puzzle/chainguard-techlab
@@ -31,21 +32,13 @@ checks:
       set -o pipefail
       # No expressions in the schema, so no PR number: tag by commit instead of pr-<number>.
       tag="ci-$(git rev-parse --short=12 HEAD)"
-      buildkitd > /var/tmp/buildkitd.log 2>&1 &
-      for _ in $(seq 30); do buildctl debug workers > /dev/null 2>&1 && break; sleep 1; done
-      buildctl build \
-        --frontend dockerfile.v0 \
-        --local context=. \
-        --local dockerfile=. \
-        --opt attest:sbom= \
-        --opt attest:provenance=mode=min \
-        --output "type=image,name=${IMAGE}:${tag},push=true" \
-        --metadata-file /var/tmp/build-metadata.json
-      digest=$(jq -r '."containerimage.digest"' /var/tmp/build-metadata.json)
+      docker build --tag "${IMAGE}:${tag}" .
+      docker push "${IMAGE}:${tag}"
+      ref=$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${tag}")
       mkdir -p out/image
-      echo "${IMAGE}:${tag}@${digest}" > out/image/ref
+      echo "${IMAGE}:${tag}@${ref#*@}" > out/image/ref
       echo "::sandbox-summary::"
-      echo "### Image: \`${IMAGE}:${tag}@${digest}\`"
+      echo "### Image: \`$(cat out/image/ref)\`"
       echo "::end-sandbox-summary::"
     outputs:
       image:
