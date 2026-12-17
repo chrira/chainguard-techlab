@@ -1,0 +1,17 @@
+# Build checks ported from the GitHub Actions workflow (.github/workflows/build-and-publish.yaml).
+# The image build, sign and verify checks live in image.yaml, with their own environment.
+version: 1
+environment:
+  packages: [bash, nodejs-24, npm]
+
+checks:
+  lint:
+    description: Lint the Markdown content with markdownlint (npm run mdlint).
+    shell: bash
+    script: |
+      set -o pipefail
+      npm ci
+      npm run mdlint
+    timeout: 10m
+    network:
+      egress: [registry.npmjs.org]
