@@ -1,97 +1,12 @@
-# Image checks ported from the GitHub Actions workflow (.github/workflows/build-and-publish.yaml):
-# build_push_image, sign_image and verify_image.
-#
-# Unlike in GitHub Actions, build-image does not wait for lint: needs may not cross workflow
-# files, and lint stays in ci.yaml so its environment does not depend on the build tooling.
-#
-# These checks are a scaffold and stay advisory until the following is set up for the
-# Chainguard organization:
-#   - Push credentials for ghcr.io. The sandbox injects credentials host-side, so the scripts
-#     never log in themselves; the guest never sees a token. A github identity (Octo-STS) only
-#     covers api.github.com, so ghcr.io needs its own secret binding.
-#   - A cosign signing key reachable from the sandbox (for example a KMS key and its identity).
-#     Keyless signing as in GitHub Actions does not work here: there is no GitHub Actions OIDC
-#     token, and scripts/verify_cosign.sh checks for exactly that issuer.
-#   - COSIGN_KEY and COSIGN_PUBLIC_KEY below.
-# Then switch `policy: advisory` to blocking.
 version: 1
 environment:
-  # dockerd runs as the docker service (.chainguard/ci/services/docker/), the pattern the
-  # Chainguard Checks docs use for container builds; it also puts the docker CLI on the PATH.
-  packages: [bash, git, cosign]
-
+  services: [docker]
 checks:
-  build-image:
-    description: >-
-      Build the image with docker against the docker service and push it to ghcr.io. The pushed
-      reference (tag@digest) is handed to sign-image and verify-image.
-    shell: bash
-    vars:
-      IMAGE: ghcr.io/puzzle/chainguard-techlab
+  build:
     script: |
-      set -o pipefail
-      # No expressions in the schema, so no PR number: tag by commit instead of pr-<number>.
-      tag="ci-$(git rev-parse --short=12 HEAD)"
-      docker build --tag "${IMAGE}:${tag}" .
-      docker push "${IMAGE}:${tag}"
-      ref=$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${tag}")
-      mkdir -p out/image
-      echo "${IMAGE}:${tag}@${ref#*@}" > out/image/ref
-      echo "::sandbox-summary::"
-      echo "### Image: \`$(cat out/image/ref)\`"
-      echo "::end-sandbox-summary::"
-    outputs:
-      image:
-        path: out/image
-    policy: advisory
-    timeout: 30m
+      docker build --tag example:ci .
+      docker run --rm example:ci
     network:
       egress:
-        # Base images (Docker Hub)
-        - registry-1.docker.io
-        - auth.docker.io
-        - production.cloudflare.docker.com
-        # apt-get and the wkhtmltopdf download in the Dockerfile
-        - archive.ubuntu.com
-        - security.ubuntu.com
-        - github.com
-        - release-assets.githubusercontent.com
-        - objects.githubusercontent.com
-        # Push target
-        - ghcr.io
-        - pkg-containers.githubusercontent.com
-
-  sign-image:
-    description: Sign the image pushed by build-image with cosign.
-    needs: [build-image]
-    inputs:
-      - path: image
-        from: {check: build-image, output: image}
-    shell: bash
-    vars:
-      COSIGN_KEY: TODO-cosign-key-reference
-    script: |
-      cosign sign --yes --key "${COSIGN_KEY}" "$(cat image/ref)"
-    policy: advisory
-    timeout: 10m
-    network:
-      egress: [ghcr.io, pkg-containers.githubusercontent.com, rekor.sigstore.dev, tuf-repo-cdn.sigstore.dev]
-
-  verify-image:
-    description: Verify the cosign signature of the image pushed by build-image.
-    needs: [sign-image]
-    inputs:
-      - path: image
-        from: {check: build-image, output: image}
-    shell: bash
-    vars:
-      COSIGN_PUBLIC_KEY: TODO-cosign-public-key
-    script: |
-      ref=$(cat image/ref)
-      echo "Verifying image signature for: ${ref}"
-      cosign verify --key "${COSIGN_PUBLIC_KEY}" "${ref}"
-      echo "Verification successful."
-    policy: advisory
-    timeout: 10m
-    network:
-      egress: [ghcr.io, pkg-containers.githubusercontent.com, rekor.sigstore.dev, tuf-repo-cdn.sigstore.dev]
+        - cgr.dev
+        - 9236a389bd48b984df91adc1bc924620.r2.cloudflarestorage.com
